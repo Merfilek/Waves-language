@@ -41,6 +41,13 @@ static bool values_equal(WavesValue a, WavesValue b) {
     }
 }
 
+// ── Keeping stored values alive ──────────────────────────────────────────────
+// Every value these containers hold lives in C++ memory the garbage collector can't see, so each
+// stored value (and Dictionary/Set key) is pinned with waves_keep while it's in here and released
+// with waves_release when it leaves. Without it a List<Foo> held the only reference to its Foos
+// and the next collection freed them under it. Scalars and strings are ignored by both calls.
+static void release_all(const std::vector<WavesValue>& vs) { for (auto& v : vs) waves_release(v); }
+
 // ── Macro: extract C++ pointer from argv[idx] ─────────────────────────────────
 // The handle is stored as WAVES_LONG whose longVal is reinterpret_cast<intptr_t>(ptr).
 #define HANDLE(T, argv, idx) reinterpret_cast<T*>((intptr_t)waves_getLong((argv)[(idx)]))
@@ -80,6 +87,7 @@ WavesValue waves_ListCreate(int argc, WavesValue* argv) {
 
 WavesValue waves_ListAdd(int argc, WavesValue* argv) {
     WAVES_REQUIRE_ARGS(argc, 2);
+    waves_keep(argv[1]);
     HANDLE(WavesList, argv, 0)->items.push_back(argv[1]);
     return waves_makeNull();
 }
@@ -90,6 +98,7 @@ WavesValue waves_ListInsert(int argc, WavesValue* argv) {
     int idx = waves_getInt(argv[1]);
     if (idx < 0 || idx > (int)list->items.size())
         return waves_makeError("List.insert: index out of range");
+    waves_keep(argv[2]);
     list->items.insert(list->items.begin() + idx, argv[2]);
     return waves_makeNull();
 }
@@ -109,6 +118,8 @@ WavesValue waves_ListSet(int argc, WavesValue* argv) {
     int idx = waves_getInt(argv[1]);
     if (idx < 0 || idx >= (int)list->items.size())
         return waves_makeError("List.set: index out of range");
+    waves_keep(argv[2]);              // before releasing the old one: they may be the same object
+    waves_release(list->items[idx]);
     list->items[idx] = argv[2];
     return waves_makeNull();
 }
@@ -119,6 +130,7 @@ WavesValue waves_ListRemove(int argc, WavesValue* argv) {
     int idx = waves_getInt(argv[1]);
     if (idx < 0 || idx >= (int)list->items.size())
         return waves_makeError("List.remove: index out of range");
+    waves_release(list->items[idx]);
     list->items.erase(list->items.begin() + idx);
     return waves_makeNull();
 }
@@ -145,13 +157,17 @@ WavesValue waves_ListIndexOf(int argc, WavesValue* argv) {
 
 WavesValue waves_ListClear(int argc, WavesValue* argv) {
     WAVES_REQUIRE_ARGS(argc, 1);
-    HANDLE(WavesList, argv, 0)->items.clear();
+    auto* list = HANDLE(WavesList, argv, 0);
+    release_all(list->items);
+    list->items.clear();
     return waves_makeNull();
 }
 
 WavesValue waves_ListDestroy(int argc, WavesValue* argv) {
     WAVES_REQUIRE_ARGS(argc, 1);
-    delete HANDLE(WavesList, argv, 0);
+    auto* list = HANDLE(WavesList, argv, 0);
+    release_all(list->items);
+    delete list;
     return waves_makeNull();
 }
 
@@ -167,14 +183,18 @@ WavesValue waves_DictSet(int argc, WavesValue* argv) {
     WAVES_REQUIRE_ARGS(argc, 3);
     auto* d = HANDLE(WavesDict, argv, 0);
     std::string k = to_key(argv[1]);
-    bool is_new = (d->map.find(k) == d->map.end());
+    auto found = d->map.find(k);
+    bool is_new = (found == d->map.end());
+    waves_keep(argv[2]);
+    waves_keep(argv[1]);
+    if (!is_new) waves_release(found->second);
     d->map[k] = argv[2];
     if (is_new)
         d->ordered.push_back({k, argv[1]});
     else {
         // update key's original value in ordered list
         for (auto& p : d->ordered)
-            if (p.first == k) { p.second = argv[1]; break; }
+            if (p.first == k) { waves_release(p.second); p.second = argv[1]; break; }
     }
     return waves_makeNull();
 }
@@ -196,7 +216,12 @@ WavesValue waves_DictRemove(int argc, WavesValue* argv) {
     WAVES_REQUIRE_ARGS(argc, 2);
     auto* d = HANDLE(WavesDict, argv, 0);
     std::string k = to_key(argv[1]);
-    d->map.erase(k);
+    auto found = d->map.find(k);
+    if (found == d->map.end()) return waves_makeNull();
+    waves_release(found->second);
+    for (auto& p : d->ordered)
+        if (p.first == k) { waves_release(p.second); break; }
+    d->map.erase(found);
     d->ordered.erase(
         std::remove_if(d->ordered.begin(), d->ordered.end(),
             [&](const std::pair<std::string,WavesValue>& p){ return p.first == k; }),
@@ -212,6 +237,8 @@ WavesValue waves_DictCount(int argc, WavesValue* argv) {
 WavesValue waves_DictClear(int argc, WavesValue* argv) {
     WAVES_REQUIRE_ARGS(argc, 1);
     auto* d = HANDLE(WavesDict, argv, 0);
+    for (auto& kv : d->map) waves_release(kv.second);
+    for (auto& p : d->ordered) waves_release(p.second);
     d->map.clear();
     d->ordered.clear();
     return waves_makeNull();
@@ -239,7 +266,10 @@ WavesValue waves_DictValues(int argc, WavesValue* argv) {
 
 WavesValue waves_DictDestroy(int argc, WavesValue* argv) {
     WAVES_REQUIRE_ARGS(argc, 1);
-    delete HANDLE(WavesDict, argv, 0);
+    auto* d = HANDLE(WavesDict, argv, 0);
+    for (auto& kv : d->map) waves_release(kv.second);
+    for (auto& p : d->ordered) waves_release(p.second);
+    delete d;
     return waves_makeNull();
 }
 
@@ -253,6 +283,7 @@ WavesValue waves_StackCreate(int argc, WavesValue* argv) {
 
 WavesValue waves_StackPush(int argc, WavesValue* argv) {
     WAVES_REQUIRE_ARGS(argc, 2);
+    waves_keep(argv[1]);
     HANDLE(WavesStack, argv, 0)->items.push_back(argv[1]);
     return waves_makeNull();
 }
@@ -263,6 +294,9 @@ WavesValue waves_StackPop(int argc, WavesValue* argv) {
     if (s->items.empty()) return waves_makeError("Stack.pop: empty");
     WavesValue top = s->items.back();
     s->items.pop_back();
+    // Safe to release before returning: nothing allocates (so nothing collects) between here and
+    // the caller receiving it.
+    waves_release(top);
     return top;
 }
 
@@ -285,13 +319,17 @@ WavesValue waves_StackCount(int argc, WavesValue* argv) {
 
 WavesValue waves_StackClear(int argc, WavesValue* argv) {
     WAVES_REQUIRE_ARGS(argc, 1);
-    HANDLE(WavesStack, argv, 0)->items.clear();
+    auto* s = HANDLE(WavesStack, argv, 0);
+    release_all(s->items);
+    s->items.clear();
     return waves_makeNull();
 }
 
 WavesValue waves_StackDestroy(int argc, WavesValue* argv) {
     WAVES_REQUIRE_ARGS(argc, 1);
-    delete HANDLE(WavesStack, argv, 0);
+    auto* s = HANDLE(WavesStack, argv, 0);
+    release_all(s->items);
+    delete s;
     return waves_makeNull();
 }
 
@@ -307,6 +345,9 @@ WavesValue waves_SetAdd(int argc, WavesValue* argv) {
     WAVES_REQUIRE_ARGS(argc, 2);
     auto* s = HANDLE(WavesSet, argv, 0);
     std::string k = to_key(argv[1]);
+    waves_keep(argv[1]);
+    auto old = s->originals.find(k);
+    if (old != s->originals.end()) waves_release(old->second);
     s->keys.insert(k);
     s->originals[k] = argv[1];
     return waves_makeNull();
@@ -321,6 +362,8 @@ WavesValue waves_SetRemove(int argc, WavesValue* argv) {
     WAVES_REQUIRE_ARGS(argc, 2);
     auto* s = HANDLE(WavesSet, argv, 0);
     std::string k = to_key(argv[1]);
+    auto old = s->originals.find(k);
+    if (old != s->originals.end()) waves_release(old->second);
     s->keys.erase(k);
     s->originals.erase(k);
     return waves_makeNull();
@@ -334,6 +377,7 @@ WavesValue waves_SetCount(int argc, WavesValue* argv) {
 WavesValue waves_SetClear(int argc, WavesValue* argv) {
     WAVES_REQUIRE_ARGS(argc, 1);
     auto* s = HANDLE(WavesSet, argv, 0);
+    for (auto& p : s->originals) waves_release(p.second);
     s->keys.clear();
     s->originals.clear();
     return waves_makeNull();
@@ -351,7 +395,9 @@ WavesValue waves_SetToArray(int argc, WavesValue* argv) {
 
 WavesValue waves_SetDestroy(int argc, WavesValue* argv) {
     WAVES_REQUIRE_ARGS(argc, 1);
-    delete HANDLE(WavesSet, argv, 0);
+    auto* s = HANDLE(WavesSet, argv, 0);
+    for (auto& p : s->originals) waves_release(p.second);
+    delete s;
     return waves_makeNull();
 }
 

@@ -1,0 +1,221 @@
+// Mat4: a 4x4 matrix value type (Struct) for 3D transforms, cameras and projections.
+// Import with: import Math/Mat4;
+//
+// Layout is column-major: m0..m3 is the first column and m12, m13, m14 hold the translation.
+// That is the layout GPU shaders use (WGSL mat4x4<f32>, GLSL mat4), so a Mat4 can be sent to a
+// shader as-is. Angles are in radians, like the rest of Math (radians(degrees) converts).
+// `a * b` applies b first, then a: projection * view * model * point.
+// perspective() and orthographic() map depth to 0..1, the convention of Vulkan, Metal,
+// DirectX and WebGPU/wgpu (RenderTK). Coordinates are right-handed, camera looking down -Z.
+
+public Struct Mat4
+{
+    float m0; float m1; float m2; float m3;
+    float m4; float m5; float m6; float m7;
+    float m8; float m9; float m10; float m11;
+    float m12; float m13; float m14; float m15;
+
+    // The identity matrix.
+    Mat4() {
+        that.m0 = 1; that.m5 = 1; that.m10 = 1; that.m15 = 1;
+    }
+
+    // All 16 values in column-major order.
+    Mat4(float a0, float a1, float a2, float a3, float a4, float a5, float a6, float a7, float a8, float a9, float a10, float a11, float a12, float a13, float a14, float a15) {
+        that.m0 = a0;
+        that.m1 = a1;
+        that.m2 = a2;
+        that.m3 = a3;
+        that.m4 = a4;
+        that.m5 = a5;
+        that.m6 = a6;
+        that.m7 = a7;
+        that.m8 = a8;
+        that.m9 = a9;
+        that.m10 = a10;
+        that.m11 = a11;
+        that.m12 = a12;
+        that.m13 = a13;
+        that.m14 = a14;
+        that.m15 = a15;
+    }
+
+    // ── Construction ──────────────────────────────────────────────────────────
+    static func Mat4 identity() { return new Mat4(); }
+
+    static func Mat4 translate(float x, float y, float z) {
+        Mat4 m4r = new Mat4();
+        m4r.m12 = x; m4r.m13 = y; m4r.m14 = z;
+        return m4r;
+    }
+    static func Mat4 translate(Vec3 v) { return Mat4.translate(v.x, v.y, v.z); }
+
+    static func Mat4 scale(float x, float y, float z) {
+        Mat4 m4r = new Mat4();
+        m4r.m0 = x; m4r.m5 = y; m4r.m10 = z;
+        return m4r;
+    }
+    static func Mat4 scale(float s) { return Mat4.scale(s, s, s); }
+
+    // Rotations by `angle` radians, counter-clockwise looking from the positive axis toward the origin.
+    static func Mat4 rotateX(float angle) {
+        float c = cos(angle); float s = sin(angle);
+        Mat4 m4r = new Mat4();
+        m4r.m5 = c; m4r.m6 = s; m4r.m9 = -s; m4r.m10 = c;
+        return m4r;
+    }
+    static func Mat4 rotateY(float angle) {
+        float c = cos(angle); float s = sin(angle);
+        Mat4 m4r = new Mat4();
+        m4r.m0 = c; m4r.m2 = -s; m4r.m8 = s; m4r.m10 = c;
+        return m4r;
+    }
+    static func Mat4 rotateZ(float angle) {
+        float c = cos(angle); float s = sin(angle);
+        Mat4 m4r = new Mat4();
+        m4r.m0 = c; m4r.m1 = s; m4r.m4 = -s; m4r.m5 = c;
+        return m4r;
+    }
+    // Rotation by `angle` radians around any axis (normalized for you).
+    static func Mat4 rotateAround(float angle, Vec3 axis) {
+        Vec3 m4axis = axis.normalized();
+        float c = cos(angle); float s = sin(angle); float t = 1.0 - c;
+        Mat4 m4r = new Mat4();
+        m4r.m0 = t * m4axis.x * m4axis.x + c;       m4r.m4 = t * m4axis.x * m4axis.y - s * m4axis.z; m4r.m8  = t * m4axis.x * m4axis.z + s * m4axis.y;
+        m4r.m1 = t * m4axis.x * m4axis.y + s * m4axis.z; m4r.m5 = t * m4axis.y * m4axis.y + c;       m4r.m9  = t * m4axis.y * m4axis.z - s * m4axis.x;
+        m4r.m2 = t * m4axis.x * m4axis.z - s * m4axis.y; m4r.m6 = t * m4axis.y * m4axis.z + s * m4axis.x; m4r.m10 = t * m4axis.z * m4axis.z + c;
+        return m4r;
+    }
+
+    // Perspective projection. fovY = vertical field of view in radians; aspect = width / height.
+    static func Mat4 perspective(float fovY, float aspect, float near, float far) {
+        float f = 1.0 / tan(fovY * 0.5);
+        Mat4 m4r = new Mat4();
+        m4r.m0 = f / aspect;
+        m4r.m5 = f;
+        m4r.m10 = far / (near - far);
+        m4r.m11 = -1;
+        m4r.m14 = near * far / (near - far);
+        m4r.m15 = 0;
+        return m4r;
+    }
+
+    // Orthographic projection of the box left..right, bottom..top, near..far.
+    static func Mat4 orthographic(float left, float right, float bottom, float top, float near, float far) {
+        Mat4 m4r = new Mat4();
+        m4r.m0 = 2.0 / (right - left);
+        m4r.m5 = 2.0 / (top - bottom);
+        m4r.m10 = 1.0 / (near - far);
+        m4r.m12 = -(right + left) / (right - left);
+        m4r.m13 = -(top + bottom) / (top - bottom);
+        m4r.m14 = near / (near - far);
+        return m4r;
+    }
+
+    // A camera at `eye` looking at `target`, with `up` (usually Vec3.up()) pointing up.
+    static func Mat4 lookAt(Vec3 eye, Vec3 target, Vec3 up) {
+        Vec3 m4toTarget = target - eye;
+        Vec3 m4f = m4toTarget.normalized();
+        Vec3 m4side = m4f.cross(up);
+        Vec3 m4s = m4side.normalized();
+        Vec3 m4u = m4s.cross(m4f);
+        Mat4 m4r = new Mat4();
+        m4r.m0 = m4s.x; m4r.m4 = m4s.y; m4r.m8 = m4s.z;
+        m4r.m1 = m4u.x; m4r.m5 = m4u.y; m4r.m9 = m4u.z;
+        m4r.m2 = -m4f.x; m4r.m6 = -m4f.y; m4r.m10 = -m4f.z;
+        m4r.m12 = -m4s.dot(eye);
+        m4r.m13 = -m4u.dot(eye);
+        m4r.m14 = m4f.dot(eye);
+        return m4r;
+    }
+
+    // ── Arithmetic ────────────────────────────────────────────────────────────
+    func Mat4 operator*(Mat4 o) {
+        return new Mat4(
+            that.m0 * o.m0 + that.m4 * o.m1 + that.m8 * o.m2 + that.m12 * o.m3,
+            that.m1 * o.m0 + that.m5 * o.m1 + that.m9 * o.m2 + that.m13 * o.m3,
+            that.m2 * o.m0 + that.m6 * o.m1 + that.m10 * o.m2 + that.m14 * o.m3,
+            that.m3 * o.m0 + that.m7 * o.m1 + that.m11 * o.m2 + that.m15 * o.m3,
+            that.m0 * o.m4 + that.m4 * o.m5 + that.m8 * o.m6 + that.m12 * o.m7,
+            that.m1 * o.m4 + that.m5 * o.m5 + that.m9 * o.m6 + that.m13 * o.m7,
+            that.m2 * o.m4 + that.m6 * o.m5 + that.m10 * o.m6 + that.m14 * o.m7,
+            that.m3 * o.m4 + that.m7 * o.m5 + that.m11 * o.m6 + that.m15 * o.m7,
+            that.m0 * o.m8 + that.m4 * o.m9 + that.m8 * o.m10 + that.m12 * o.m11,
+            that.m1 * o.m8 + that.m5 * o.m9 + that.m9 * o.m10 + that.m13 * o.m11,
+            that.m2 * o.m8 + that.m6 * o.m9 + that.m10 * o.m10 + that.m14 * o.m11,
+            that.m3 * o.m8 + that.m7 * o.m9 + that.m11 * o.m10 + that.m15 * o.m11,
+            that.m0 * o.m12 + that.m4 * o.m13 + that.m8 * o.m14 + that.m12 * o.m15,
+            that.m1 * o.m12 + that.m5 * o.m13 + that.m9 * o.m14 + that.m13 * o.m15,
+            that.m2 * o.m12 + that.m6 * o.m13 + that.m10 * o.m14 + that.m14 * o.m15,
+            that.m3 * o.m12 + that.m7 * o.m13 + that.m11 * o.m14 + that.m15 * o.m15);
+    }
+
+    func Mat4 transpose() {
+        return new Mat4(that.m0, that.m4, that.m8, that.m12, that.m1, that.m5, that.m9, that.m13,
+                        that.m2, that.m6, that.m10, that.m14, that.m3, that.m7, that.m11, that.m15);
+    }
+
+    // The inverse, or the identity when the matrix has none (determinant 0).
+    func Mat4 inverse() {
+        float i0 = that.m5 * that.m10 * that.m15 - that.m5 * that.m14 * that.m11 - that.m9 * that.m6 * that.m15 + that.m9 * that.m14 * that.m7 + that.m13 * that.m6 * that.m11 - that.m13 * that.m10 * that.m7;
+        float i1 = -that.m1 * that.m10 * that.m15 + that.m1 * that.m14 * that.m11 + that.m9 * that.m2 * that.m15 - that.m9 * that.m14 * that.m3 - that.m13 * that.m2 * that.m11 + that.m13 * that.m10 * that.m3;
+        float i2 = that.m1 * that.m6 * that.m15 - that.m1 * that.m14 * that.m7 - that.m5 * that.m2 * that.m15 + that.m5 * that.m14 * that.m3 + that.m13 * that.m2 * that.m7 - that.m13 * that.m6 * that.m3;
+        float i3 = -that.m1 * that.m6 * that.m11 + that.m1 * that.m10 * that.m7 + that.m5 * that.m2 * that.m11 - that.m5 * that.m10 * that.m3 - that.m9 * that.m2 * that.m7 + that.m9 * that.m6 * that.m3;
+        float i4 = -that.m4 * that.m10 * that.m15 + that.m4 * that.m14 * that.m11 + that.m8 * that.m6 * that.m15 - that.m8 * that.m14 * that.m7 - that.m12 * that.m6 * that.m11 + that.m12 * that.m10 * that.m7;
+        float i5 = that.m0 * that.m10 * that.m15 - that.m0 * that.m14 * that.m11 - that.m8 * that.m2 * that.m15 + that.m8 * that.m14 * that.m3 + that.m12 * that.m2 * that.m11 - that.m12 * that.m10 * that.m3;
+        float i6 = -that.m0 * that.m6 * that.m15 + that.m0 * that.m14 * that.m7 + that.m4 * that.m2 * that.m15 - that.m4 * that.m14 * that.m3 - that.m12 * that.m2 * that.m7 + that.m12 * that.m6 * that.m3;
+        float i7 = that.m0 * that.m6 * that.m11 - that.m0 * that.m10 * that.m7 - that.m4 * that.m2 * that.m11 + that.m4 * that.m10 * that.m3 + that.m8 * that.m2 * that.m7 - that.m8 * that.m6 * that.m3;
+        float i8 = that.m4 * that.m9 * that.m15 - that.m4 * that.m13 * that.m11 - that.m8 * that.m5 * that.m15 + that.m8 * that.m13 * that.m7 + that.m12 * that.m5 * that.m11 - that.m12 * that.m9 * that.m7;
+        float i9 = -that.m0 * that.m9 * that.m15 + that.m0 * that.m13 * that.m11 + that.m8 * that.m1 * that.m15 - that.m8 * that.m13 * that.m3 - that.m12 * that.m1 * that.m11 + that.m12 * that.m9 * that.m3;
+        float i10 = that.m0 * that.m5 * that.m15 - that.m0 * that.m13 * that.m7 - that.m4 * that.m1 * that.m15 + that.m4 * that.m13 * that.m3 + that.m12 * that.m1 * that.m7 - that.m12 * that.m5 * that.m3;
+        float i11 = -that.m0 * that.m5 * that.m11 + that.m0 * that.m9 * that.m7 + that.m4 * that.m1 * that.m11 - that.m4 * that.m9 * that.m3 - that.m8 * that.m1 * that.m7 + that.m8 * that.m5 * that.m3;
+        float i12 = -that.m4 * that.m9 * that.m14 + that.m4 * that.m13 * that.m10 + that.m8 * that.m5 * that.m14 - that.m8 * that.m13 * that.m6 - that.m12 * that.m5 * that.m10 + that.m12 * that.m9 * that.m6;
+        float i13 = that.m0 * that.m9 * that.m14 - that.m0 * that.m13 * that.m10 - that.m8 * that.m1 * that.m14 + that.m8 * that.m13 * that.m2 + that.m12 * that.m1 * that.m10 - that.m12 * that.m9 * that.m2;
+        float i14 = -that.m0 * that.m5 * that.m14 + that.m0 * that.m13 * that.m6 + that.m4 * that.m1 * that.m14 - that.m4 * that.m13 * that.m2 - that.m12 * that.m1 * that.m6 + that.m12 * that.m5 * that.m2;
+        float i15 = that.m0 * that.m5 * that.m10 - that.m0 * that.m9 * that.m6 - that.m4 * that.m1 * that.m10 + that.m4 * that.m9 * that.m2 + that.m8 * that.m1 * that.m6 - that.m8 * that.m5 * that.m2;
+        float det = that.m0 * i0 + that.m1 * i4 + that.m2 * i8 + that.m3 * i12;
+        if (det == 0.0) { return new Mat4(); }
+        float d = 1.0 / det;
+        return new Mat4(i0 * d, i1 * d, i2 * d, i3 * d, i4 * d, i5 * d, i6 * d, i7 * d, i8 * d, i9 * d, i10 * d, i11 * d, i12 * d, i13 * d, i14 * d, i15 * d);
+    }
+
+    func float determinant() {
+        float i0 = that.m5 * that.m10 * that.m15 - that.m5 * that.m14 * that.m11 - that.m9 * that.m6 * that.m15 + that.m9 * that.m14 * that.m7 + that.m13 * that.m6 * that.m11 - that.m13 * that.m10 * that.m7;
+        float i4 = -that.m4 * that.m10 * that.m15 + that.m4 * that.m14 * that.m11 + that.m8 * that.m6 * that.m15 - that.m8 * that.m14 * that.m7 - that.m12 * that.m6 * that.m11 + that.m12 * that.m10 * that.m7;
+        float i8 = that.m4 * that.m9 * that.m15 - that.m4 * that.m13 * that.m11 - that.m8 * that.m5 * that.m15 + that.m8 * that.m13 * that.m7 + that.m12 * that.m5 * that.m11 - that.m12 * that.m9 * that.m7;
+        float i12 = -that.m4 * that.m9 * that.m14 + that.m4 * that.m13 * that.m10 + that.m8 * that.m5 * that.m14 - that.m8 * that.m13 * that.m6 - that.m12 * that.m5 * that.m10 + that.m12 * that.m9 * that.m6;
+        return that.m0 * i0 + that.m1 * i4 + that.m2 * i8 + that.m3 * i12;
+    }
+
+    // ── Applying to vectors ───────────────────────────────────────────────────
+    func Vec4 transform(Vec4 v) {
+        return new Vec4(that.m0 * v.x + that.m4 * v.y + that.m8 * v.z + that.m12 * v.w,
+                        that.m1 * v.x + that.m5 * v.y + that.m9 * v.z + that.m13 * v.w,
+                        that.m2 * v.x + that.m6 * v.y + that.m10 * v.z + that.m14 * v.w,
+                        that.m3 * v.x + that.m7 * v.y + that.m11 * v.z + that.m15 * v.w);
+    }
+
+    // A position: includes translation (and the perspective divide, if any).
+    func Vec3 transformPoint(Vec3 p) {
+        float x = that.m0 * p.x + that.m4 * p.y + that.m8 * p.z + that.m12;
+        float y = that.m1 * p.x + that.m5 * p.y + that.m9 * p.z + that.m13;
+        float z = that.m2 * p.x + that.m6 * p.y + that.m10 * p.z + that.m14;
+        float w = that.m3 * p.x + that.m7 * p.y + that.m11 * p.z + that.m15;
+        if (w != 0.0 && w != 1.0) { return new Vec3(x / w, y / w, z / w); }
+        return new Vec3(x, y, z);
+    }
+
+    // A direction: ignores translation.
+    func Vec3 transformDirection(Vec3 d) {
+        return new Vec3(that.m0 * d.x + that.m4 * d.y + that.m8 * d.z,
+                        that.m1 * d.x + that.m5 * d.y + that.m9 * d.z,
+                        that.m2 * d.x + that.m6 * d.y + that.m10 * d.z);
+    }
+
+    // The translation part (where the origin ends up).
+    func Vec3 getTranslation() { return new Vec3(that.m12, that.m13, that.m14); }
+
+    func string toString() {
+        return f"Mat4[{that.m0}, {that.m4}, {that.m8}, {that.m12} | {that.m1}, {that.m5}, {that.m9}, {that.m13} | {that.m2}, {that.m6}, {that.m10}, {that.m14} | {that.m3}, {that.m7}, {that.m11}, {that.m15}]";
+    }
+}
