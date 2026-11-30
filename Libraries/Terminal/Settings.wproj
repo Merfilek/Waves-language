@@ -5,6 +5,6 @@ Terminal
     author = Merfilek
 
     dependencies {
-
+        Color >= 0.1
     }
 }

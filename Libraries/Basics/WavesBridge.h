@@ -3,14 +3,49 @@
 #ifndef WAVES_BRIDGE_H
 #define WAVES_BRIDGE_H
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 #include <stdint.h>
 #include <stddef.h>
-#include <stdlib.h>
-#include <string.h>
+#include <stdlib.h>   /* malloc: waves_makeStringOwned */
+#include <string.h>   /* strlen, memcpy */
+
+// The engine (wavm, or a WaveCore-compiled program) DEFINES the host services declared below
+// (waves_shared, waves_callbacks, waves_array_*, waves_object_*); a library only refers to them,
+// and they are bound when the engine loads it. Weak references on ELF/Mach-O, so a library build
+// that rejects undefined symbols (`waves lib build` links with -Wl,--no-undefined, to catch a
+// missing -lfoo) still links -- it used to fail for every library that used them.
+#if !defined(_WIN32) && (defined(__GNUC__) || defined(__clang__))
+#define WAVES_HOST_SYMBOL __attribute__((weak))
+#else
+#define WAVES_HOST_SYMBOL
+#endif
+
+// Windows has no "symbol from whichever program loads me": an import library bakes in one exe's
+// file name (wavm.exe), so a library failed to load -- or bound to a second copy of the VM --
+// under any other host name, e.g. a `waves pack`ed program. Every host service is an exported
+// variable of the host exe, so each one is looked up by name in the process's own main module,
+// once per translation unit, the first time it's used. No import library needed.
+#if defined(_WIN32)
+#define WAVES_HOST_ACCESSOR(T, name)                                                    \
+    static inline T* waves__host_##name(void) {                                         \
+        static T* p = 0;                                                                \
+        if (!p) p = (T*)(void*)GetProcAddress(GetModuleHandleW(NULL), #name);           \
+        return p;                                                                       \
+    }
+#endif
 
 // ── Value Type Enum ───────────────────────────────────────────────────────────
 typedef enum {
@@ -56,7 +91,12 @@ typedef struct {
     int (*has)(const char* name);
 } WavesSharedVars;
 
-extern WavesSharedVars* waves_shared;
+#if defined(_WIN32)
+WAVES_HOST_ACCESSOR(WavesSharedVars*, waves_shared)
+#define waves_shared (*waves__host_waves_shared())
+#else
+extern WAVES_HOST_SYMBOL WavesSharedVars* waves_shared;
+#endif
 
 // ── Callback registry ─────────────────────────────────────────────────────────
 // Call Waves functions from C++
@@ -68,7 +108,12 @@ typedef struct {
     int (*has)(const char* name);
 } WavesCallbacks;
 
-extern WavesCallbacks* waves_callbacks;
+#if defined(_WIN32)
+WAVES_HOST_ACCESSOR(WavesCallbacks*, waves_callbacks)
+#define waves_callbacks (*waves__host_waves_callbacks())
+#else
+extern WAVES_HOST_SYMBOL WavesCallbacks* waves_callbacks;
+#endif
 
 // ── Make functions ────────────────────────────────────────────────────────────
 
@@ -120,18 +165,9 @@ static inline WavesValue waves_makeChar(char val) {
     return v;
 }
 
-// waves_makeString does NOT copy `val` — it just wraps the pointer you give it.
-// That pointer must stay valid until the VM has processed the return value (it
-// interns its own copy at that point, so nothing needs to stay valid after the
-// call into Waves returns). Safe to use directly for:
-//   - string literals ("like this")
-//   - a buffer you own and are intentionally leaking/transferring to the VM
-//     (e.g. malloc'd and never freed on your side)
-// NOT safe for a local std::string's .c_str() or any other buffer that gets
-// freed/destroyed as part of your own function returning — a std::string's
-// destructor runs as part of YOUR function's return sequence, before the VM
-// ever sees the value, so by the time it's read the pointer is already
-// dangling. Use waves_makeStringOwned() for those cases instead.
+// waves_makeString does NOT copy `val`: the pointer must stay valid until the VM has read the
+// returned value. Fine for string literals; NOT for a local std::string's .c_str() (it's freed as
+// your function returns) -- use waves_makeStringOwned for that.
 static inline WavesValue waves_makeString(const char* val) {
     WavesValue v = {};
     v.type = WAVES_STRING;
@@ -174,20 +210,124 @@ static inline WavesValue waves_makeError(const char* message) {
 // ── Array functions ───────────────────────────────────────────────────────────
 
 // These are implemented by the VM and set at startup
-extern WavesValue (*waves_array_create)(int capacity);
-extern void       (*waves_array_push)(WavesValue arr, WavesValue element);
-extern WavesValue (*waves_array_get)(WavesValue arr, int index);
-extern void       (*waves_array_set)(WavesValue arr, int index, WavesValue value);
-extern int        (*waves_array_length)(WavesValue arr);
+#if defined(_WIN32)
+typedef WavesValue (*WavesArrayCreateFn)(int capacity);
+WAVES_HOST_ACCESSOR(WavesArrayCreateFn, waves_array_create)
+#define waves_array_create (*waves__host_waves_array_create())
+#else
+extern WAVES_HOST_SYMBOL WavesValue (*waves_array_create)(int capacity);
+#endif
+#if defined(_WIN32)
+typedef void (*WavesArrayPushFn)(WavesValue arr, WavesValue element);
+WAVES_HOST_ACCESSOR(WavesArrayPushFn, waves_array_push)
+#define waves_array_push (*waves__host_waves_array_push())
+#else
+extern WAVES_HOST_SYMBOL void       (*waves_array_push)(WavesValue arr, WavesValue element);
+#endif
+#if defined(_WIN32)
+typedef WavesValue (*WavesArrayGetFn)(WavesValue arr, int index);
+WAVES_HOST_ACCESSOR(WavesArrayGetFn, waves_array_get)
+#define waves_array_get (*waves__host_waves_array_get())
+#else
+extern WAVES_HOST_SYMBOL WavesValue (*waves_array_get)(WavesValue arr, int index);
+#endif
+#if defined(_WIN32)
+typedef void (*WavesArraySetFn)(WavesValue arr, int index, WavesValue value);
+WAVES_HOST_ACCESSOR(WavesArraySetFn, waves_array_set)
+#define waves_array_set (*waves__host_waves_array_set())
+#else
+extern WAVES_HOST_SYMBOL void       (*waves_array_set)(WavesValue arr, int index, WavesValue value);
+#endif
+#if defined(_WIN32)
+typedef int (*WavesArrayLengthFn)(WavesValue arr);
+WAVES_HOST_ACCESSOR(WavesArrayLengthFn, waves_array_length)
+#define waves_array_length (*waves__host_waves_array_length())
+#else
+extern WAVES_HOST_SYMBOL int        (*waves_array_length)(WavesValue arr);
+#endif
 
 // ── Object functions ──────────────────────────────────────────────────────────
 
 // These are implemented by the VM and set at startup
-extern WavesValue (*waves_object_create)(const char* className);
-extern void       (*waves_object_set_field)(WavesValue obj, const char* field, WavesValue value);
-extern WavesValue (*waves_object_get_field)(WavesValue obj, const char* field);
-extern int        (*waves_object_has_field)(WavesValue obj, const char* field);
-extern const char*(*waves_object_class_name)(WavesValue obj);
+#if defined(_WIN32)
+typedef WavesValue (*WavesObjectCreateFn)(const char* className);
+WAVES_HOST_ACCESSOR(WavesObjectCreateFn, waves_object_create)
+#define waves_object_create (*waves__host_waves_object_create())
+#else
+extern WAVES_HOST_SYMBOL WavesValue (*waves_object_create)(const char* className);
+#endif
+#if defined(_WIN32)
+typedef void (*WavesObjectSetFieldFn)(WavesValue obj, const char* field, WavesValue value);
+WAVES_HOST_ACCESSOR(WavesObjectSetFieldFn, waves_object_set_field)
+#define waves_object_set_field (*waves__host_waves_object_set_field())
+#else
+extern WAVES_HOST_SYMBOL void       (*waves_object_set_field)(WavesValue obj, const char* field, WavesValue value);
+#endif
+#if defined(_WIN32)
+typedef WavesValue (*WavesObjectGetFieldFn)(WavesValue obj, const char* field);
+WAVES_HOST_ACCESSOR(WavesObjectGetFieldFn, waves_object_get_field)
+#define waves_object_get_field (*waves__host_waves_object_get_field())
+#else
+extern WAVES_HOST_SYMBOL WavesValue (*waves_object_get_field)(WavesValue obj, const char* field);
+#endif
+#if defined(_WIN32)
+typedef int (*WavesObjectHasFieldFn)(WavesValue obj, const char* field);
+WAVES_HOST_ACCESSOR(WavesObjectHasFieldFn, waves_object_has_field)
+#define waves_object_has_field (*waves__host_waves_object_has_field())
+#else
+extern WAVES_HOST_SYMBOL int        (*waves_object_has_field)(WavesValue obj, const char* field);
+#endif
+#if defined(_WIN32)
+typedef const char* (*WavesObjectClassNameFn)(WavesValue obj);
+WAVES_HOST_ACCESSOR(WavesObjectClassNameFn, waves_object_class_name)
+#define waves_object_class_name (*waves__host_waves_object_class_name())
+#else
+extern WAVES_HOST_SYMBOL const char* (*waves_object_class_name)(WavesValue obj);
+#endif
+
+// ── Keeping Wave arrays/objects alive in native memory ───────────────────────
+
+// The garbage collector only sees Wave's own variables, never a library's memory. An array or
+// object a library keeps AFTER the call returns -- in a std::vector, a map, a struct, a global --
+// must be pinned while it's kept there and unpinned once it isn't; otherwise the collector frees
+// it while the library still points at it. Call waves_keep(v) when storing a value and
+// waves_release(v) when dropping it (removing, overwriting, clearing, destroying the container).
+// Pins nest: a value stored twice needs two releases. Both are safe for ANY value -- scalars and
+// strings need no pin and are ignored (strings handed to a library are never freed) -- and do
+// nothing on an older host that doesn't have the pin API.
+#if defined(_WIN32)
+typedef void (*WavesPinFn)(WavesValue v);
+WAVES_HOST_ACCESSOR(WavesPinFn, waves_pin)
+WAVES_HOST_ACCESSOR(WavesPinFn, waves_unpin)
+static inline void waves_keep(WavesValue v) {
+    if (v.type != WAVES_ARRAY && v.type != WAVES_OBJECT) return;
+    WavesPinFn* f = waves__host_waves_pin();
+    if (f && *f) (*f)(v);
+}
+static inline void waves_release(WavesValue v) {
+    if (v.type != WAVES_ARRAY && v.type != WAVES_OBJECT) return;
+    WavesPinFn* f = waves__host_waves_unpin();
+    if (f && *f) (*f)(v);
+}
+#else
+// Weak even where WAVES_HOST_SYMBOL isn't (an older copy of this header): on a host without the
+// pin API they are then simply NULL, and waves_keep/waves_release skip the call.
+#if defined(__GNUC__) || defined(__clang__)
+extern __attribute__((weak)) void (*waves_pin)(WavesValue v);
+extern __attribute__((weak)) void (*waves_unpin)(WavesValue v);
+#else
+extern void (*waves_pin)(WavesValue v);
+extern void (*waves_unpin)(WavesValue v);
+#endif
+static inline void waves_keep(WavesValue v) {
+    if (v.type != WAVES_ARRAY && v.type != WAVES_OBJECT) return;
+    if (&waves_pin && waves_pin) waves_pin(v);
+}
+static inline void waves_release(WavesValue v) {
+    if (v.type != WAVES_ARRAY && v.type != WAVES_OBJECT) return;
+    if (&waves_unpin && waves_unpin) waves_unpin(v);
+}
+#endif
 
 // ── Get functions (with type checking) ───────────────────────────────────────
 
@@ -238,31 +378,6 @@ static inline const char* waves_getString(WavesValue v) {
     if (v.type == WAVES_STRING) return v.data.stringVal;
     if (v.type == WAVES_ERROR)  return v.data.errorMsg;
     return "";
-}
-
-// ── Equality ──────────────────────────────────────────────────────────────────
-// Value equality by type+content — the comparison any Dictionary/Set/cache-style
-// library needs for its keys. No two libraries should have to reimplement this;
-// promoted here after Generics' Helper.cpp had its own copy. Only meaningful for
-// scalar types (numbers, bool, char, string, null) — WAVES_ARRAY/WAVES_OBJECT
-// compare by handle identity (same array/object instance), not deep equality.
-static inline int waves_valuesEqual(WavesValue a, WavesValue b) {
-    if (a.type != b.type) return 0;
-    switch (a.type) {
-        case WAVES_NULL:   return 1;
-        case WAVES_INT:    return a.data.intVal    == b.data.intVal;
-        case WAVES_LONG:   return a.data.longVal   == b.data.longVal;
-        case WAVES_BOOL:   return a.data.boolVal   == b.data.boolVal;
-        case WAVES_DOUBLE: return a.data.doubleVal == b.data.doubleVal;
-        case WAVES_FLOAT:  return a.data.floatVal  == b.data.floatVal;
-        case WAVES_CHAR:   return a.data.charVal   == b.data.charVal;
-        case WAVES_STRING:
-            return a.data.stringVal && b.data.stringVal &&
-                   strcmp(a.data.stringVal, b.data.stringVal) == 0;
-        case WAVES_ARRAY:  return a.data.arrayVal  == b.data.arrayVal;
-        case WAVES_OBJECT: return a.data.objectVal == b.data.objectVal;
-        default: return 0;
-    }
 }
 
 // ── Type checking ─────────────────────────────────────────────────────────────

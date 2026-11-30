@@ -1,0 +1,76 @@
+// Arena -- a batch of Ptr<T> allocations freed together with one call, instead of
+// tracking and free()ing each one individually. Built entirely on the existing
+// alloc<T>()/free() primitives and the existing PointerAnalyzer rules -- no new
+// opcodes, no compiler/analyzer changes. Each allocation this hands out is a
+// completely ordinary, ownership-tracked Ptr<Byte> for as long as it's a bare
+// local variable -- the arena's only job is remembering every one it handed out,
+// so Reset()/Destroy() can free them all without the caller keeping its own list.
+//
+// Safety note: this is NOT a lifetime checker. Nothing stops you from keeping a
+// pointer Alloc() handed you around after calling Reset() or Destroy() -- using
+// it past that point is a use-after-free, exactly like using a free()'d Ptr<T>
+// from anywhere else in the language today. Don't hold onto an arena's pointers
+// past its own Reset()/Destroy() call -- the same discipline alloc()/free()
+// already asks of you everywhere else. And never free() a pointer Alloc() gave
+// you yourself: Reset()/Destroy() owns that, and freeing it yourself too is a
+// double-free the moment either one runs.
+//
+// IMPORTANT -- always store the result in a `var`, never an explicit `Ptr<T>`:
+//     var p = arena.Alloc(16);        // correct
+//     Ptr<Byte> p = arena.Alloc(16);  // WRONG -- see below
+// An explicit Ptr<T> declaration makes the compiler's own ownership analyzer
+// (PointerAnalyzer.cs) track `p` as owned by the ENCLOSING scope and insert an
+// automatic free() for it when that scope exits -- correct for a plain
+// alloc<T>(), but wrong here, since the arena already owns it and will free it
+// itself in Reset()/Destroy(). That auto-inserted free would double-free it.
+// A plain `var` is never tracked this way (the analyzer only tracks pointers
+// returned from alloc<T>()/&local directly, not from an ordinary method call),
+// so it's the only form that's actually safe to use with Alloc()'s result.
+public Class Arena
+{
+    private int count;
+    private Var[] slots;
+
+    public static func Create()
+    {
+        var a = new Arena();
+        a.count = 0;
+        a.slots = [8];
+        return a;
+    }
+
+    // Allocates `bytes` raw bytes and remembers the pointer so Reset()/Destroy()
+    // can free it later.
+    public func Alloc(int bytes)
+    {
+        Ptr<Byte> p = alloc<Byte>(bytes);
+        if (that.count >= that.slots.length)
+        {
+            that.slots.Resize(that.slots.length * 2);
+        }
+        that.slots[that.count] = p;
+        that.count += 1;
+        return p;
+    }
+
+    // Frees everything allocated since the last Reset()/Create(), and leaves the
+    // arena ready to hand out a fresh batch. Every pointer this arena has handed
+    // out becomes invalid the moment this runs.
+    public func Reset()
+    {
+        for (int i = 0; i < that.count; i += 1)
+        {
+            free(that.slots[i]);
+        }
+        that.count = 0;
+    }
+
+    // Frees everything allocated. Call this when you're done with the arena
+    // entirely, not just between batches -- the arena itself (and its own small
+    // bookkeeping array) is an ordinary GC-managed object and needs no manual
+    // free of its own; it's reclaimed once nothing references it anymore.
+    public func Destroy()
+    {
+        that.Reset();
+    }
+}

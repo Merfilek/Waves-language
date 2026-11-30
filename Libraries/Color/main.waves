@@ -1,4 +1,4 @@
-public static Class Color
+public static Struct Color
 {
     public byte R;
     public byte G;
@@ -13,6 +13,174 @@ public static Class Color
         that.A = A;
     }
 
+    public string toString()
+    {
+        return f"Color [r={R}, g={G}, b={B}, a={A}]";
+    }
+
+    public static Color fromHex(string hex)
+    {
+        if (hex.StartsWith("#"))
+        {
+            hex = hex.Substring(1);
+        }
+
+        int length = hex.length();
+
+        if (length != 8 && length != 6)
+        {
+            println("Invalid hex color!");
+            return Color.Black;
+        }
+
+        int r = parseHexByte(hex.Substring(0, 2));
+        int g = parseHexByte(hex.Substring(2, 2));
+        int b = parseHexByte(hex.Substring(4, 2));
+        int a = 255;
+
+        if (length == 8) a = parseHexByte(hex.Substring(6, 2));
+
+        if (r < 0 || g < 0 || b < 0 || a < 0)
+        {
+            println("Invalid hex color!");
+            return Color.Black;
+        }
+
+        return new Color(r, g, b, a);
+    }
+
+    public string toHex()
+    {
+        return f"#{hexByte(R)}{hexByte(G)}{hexByte(B)}{hexByte(A)}";
+    }
+
+    private static string hexByte(byte value)
+    {
+        string digits = "0123456789ABCDEF";
+
+        int high = value / 16;
+        int low = value % 16;
+
+        return f"{digits.CharAt(high)}{digits.CharAt(low)}";
+    }
+
+    private static int parseHexByte(string hex)
+    {
+        int high = hexDigit(hex.CharCode(0));
+        int low = hexDigit(hex.CharCode(1));
+
+        if (high < 0 || low < 0) return -1; 
+        return high * 16 + low;
+    }
+
+    // c is a character code: '0'-'9' = 48-57, 'A'-'F' = 65-70, 'a'-'f' = 97-102
+    private static int hexDigit(int c)
+    {
+        if (c >= 48 && c <= 57) return c - 48;
+        if (c >= 65 && c <= 70) return c - 55;
+        if (c >= 97 && c <= 102) return c - 87;
+        return -1;
+    }
+
+    public Color withAlpha(byte alpha)
+    {
+        return new Color(R, G, B, alpha);
+    }
+
+    public Color withRed(byte red)
+    {
+        return new Color(red, G, B, A);
+    }
+
+    public Color withBlue(byte blue)
+    {
+        return new Color(R, G, blue, A);
+    }
+
+    public Color withGreen(byte green)
+    {
+        return new Color(R, green, B, A);
+    }
+
+    public Color grayscale()
+    {
+        byte gray = (byte)(R * 0.299 + G * 0.587 + B * 0.114);
+        return new Color(gray, gray, gray, A);
+    }
+
+    public Color invert()
+    {
+        return new Color(
+            255 - R,
+            255 - G,
+            255 - B,
+            A
+        );
+    }
+
+    public bool isOpaque()
+    {
+        return A == 255;
+    }
+
+    public bool isTransparent()
+    {
+        return A == 0;
+    }
+    
+    //GUI STUFF
+    public static Color lerp(Color start, Color target, float t)
+    {
+        return new Color(
+            lerpByte(start.R, target.R, t),
+            lerpByte(start.G, target.G, t),
+            lerpByte(start.B, target.B, t),
+            lerpByte(start.A, target.A, t), 
+        );
+    }
+
+    private static byte lerpByte(byte a, byte b, float t)
+    {
+        t = clamp(t, 0.0, 1.0);
+        return (byte)(a + (b - a) * t);
+
+    }
+
+    public Color lighten(float amount)
+    {
+        amount = clamp(amount, 0.0, 1.0);
+
+        return new Color(
+            (byte)(R + (255 - R) * amount),
+            (byte)(G + (255 - G) * amount),
+            (byte)(B + (255 - B) * amount),
+            A
+        );
+    }
+
+    public Color darken(float amount)
+    {
+        amount = clamp(amount, 0.0, 1.0);
+
+        return new Color(
+            (byte)(R * (1.0 - amount)),
+            (byte)(G * (1.0 - amount)),
+            (byte)(B * (1.0 - amount)),
+            A
+        );
+    }
+
+    public Color blend(Color other, float t)
+    {
+        return Color.lerp(that, other, t);
+    }
+
+    private static float clamp(float value, float min, float max)
+    {
+        return value < min ? min : (value > max ? max : value);
+    }
+    
+    //COLORS
     public static Color Black   = new Color(0, 0, 0, 255);
     public static Color White   = new Color(255, 255, 255, 255);
     public static Color Gray    = new Color(128, 128, 128, 255);

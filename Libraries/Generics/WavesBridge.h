@@ -19,11 +19,13 @@ extern "C" {
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdlib.h>   /* malloc: waves_makeStringOwned */
+#include <string.h>   /* strlen, memcpy */
 
 // The engine (wavm, or a WaveCore-compiled program) DEFINES the host services declared below
 // (waves_shared, waves_callbacks, waves_array_*, waves_object_*); a library only refers to them,
 // and they are bound when the engine loads it. Weak references on ELF/Mach-O, so a library build
-// that rejects undefined symbols (`wave lib build` links with -Wl,--no-undefined, to catch a
+// that rejects undefined symbols (`waves lib build` links with -Wl,--no-undefined, to catch a
 // missing -lfoo) still links -- it used to fail for every library that used them.
 #if !defined(_WIN32) && (defined(__GNUC__) || defined(__clang__))
 #define WAVES_HOST_SYMBOL __attribute__((weak))
@@ -33,7 +35,7 @@ extern "C" {
 
 // Windows has no "symbol from whichever program loads me": an import library bakes in one exe's
 // file name (wavm.exe), so a library failed to load -- or bound to a second copy of the VM --
-// under any other host name, e.g. a `wave pack`ed program. Every host service is an exported
+// under any other host name, e.g. a `waves pack`ed program. Every host service is an exported
 // variable of the host exe, so each one is looked up by name in the process's own main module,
 // once per translation unit, the first time it's used. No import library needed.
 #if defined(_WIN32)
@@ -163,10 +165,38 @@ static inline WavesValue waves_makeChar(char val) {
     return v;
 }
 
+// waves_makeString does NOT copy `val`: the pointer must stay valid until the VM has read the
+// returned value. Fine for string literals; NOT for a local std::string's .c_str() (it's freed as
+// your function returns) -- use waves_makeStringOwned for that.
 static inline WavesValue waves_makeString(const char* val) {
     WavesValue v = {};
     v.type = WAVES_STRING;
     v.data.stringVal = val;
+    return v;
+}
+
+// Like waves_makeString, but takes its own heap copy (via strdup) first, so it's
+// always safe regardless of what happens to `val` after this call returns — the
+// one you need for `return waves_makeStringOwned(myString.c_str());` or any other
+// locally-built string. The copy is intentionally never freed on your side: the
+// VM interns its own copy when it reads the value, same trade-off Waves' own
+// string handling already makes everywhere else (see WaveCore's wc_intern) —
+// one small one-time allocation per call, not worth tracking down and freeing.
+static inline WavesValue waves_makeStringOwned(const char* val) {
+    WavesValue v = {};
+    v.type = WAVES_STRING;
+    if (val) {
+        // Plain malloc+memcpy rather than strdup: strdup is POSIX, not ISO C, so
+        // it isn't guaranteed to be declared under a strict -std=c11 build without
+        // the consuming file defining its own feature-test macros first — this
+        // avoids forcing that requirement on every file that includes this header.
+        size_t len = strlen(val);
+        char* copy = (char*)malloc(len + 1);
+        if (copy) memcpy(copy, val, len + 1);
+        v.data.stringVal = copy;
+    } else {
+        v.data.stringVal = NULL;
+    }
     return v;
 }
 

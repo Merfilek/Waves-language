@@ -1,0 +1,35 @@
+// Thread.run(() -> { ... }): share-nothing thread spawn.
+//
+// Thread.run itself is a compiler intrinsic (like Assets.path) -- there's no "Thread" class,
+// and SpawnThread is a dedicated opcode because it does real thread-spawning, not a runtime-
+// function call. What IS a real class is the handle it returns: ThreadHandle, below, backed
+// by the same join/isDone/result CallBuiltins every engine's SpawnThread runtime implements.
+//
+// `__handle` is set directly by the SpawnThread opcode's own codegen -- never by calling
+// this constructor, since a ThreadHandle is never created with `new ThreadHandle()`. The
+// constructor below is never actually invoked at runtime; it exists purely so WaveCore's
+// classFields_ field-layout scan (which finds a class's fields by scanning for NewObject->
+// SetField bytecode pairs, plus any SetField made from inside the class's OWN methods --
+// see emit_ops.cpp's buildIR) has something that writes __handle to discover it at all. With
+// no constructor, __handle is only ever READ (by isDone/join/result below), never written
+// from Wave bytecode anywhere in the program, so the scan never learns this field exists --
+// confirmed directly: without this, SpawnThread's codegen silently builds a zero-field
+// object (classFields_.find("ThreadHandle") finds nothing, so nothing is written into),
+// and reading `that.__handle` back always comes back 0, segfaulting the first real use.
+public Class ThreadHandle
+{
+    long __handle;
+
+    ThreadHandle() { that.__handle = 0; }
+
+    // True once the spawned thread's closure has finished running. Does not block.
+    bool isDone() { return Thread.isDone(that.__handle); }
+
+    // Blocks until the spawned thread's closure has finished running.
+    func join() { Thread.join(that.__handle); }
+
+    // Blocks until finished, then returns the closure's return value (marshaled by value
+    // into this thread's own heap -- see wc_thread_marshal_in/WaveVM's equivalent). Calling
+    // this more than once returns null on every call after the first.
+    auto result() { return Thread.result(that.__handle); }
+}

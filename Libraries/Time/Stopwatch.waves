@@ -1,0 +1,40 @@
+public Class Stopwatch
+{
+    double startTime = 0;
+    double elapsedTime = 0;
+    bool running = false;
+
+    public func Start()
+    {
+        if (!running)
+        {
+            startTime = extern("Monotonic");
+            running = true;
+        }
+    }
+
+    public func Stop()
+    {
+        if (running)
+        {
+            elapsedTime += extern("Monotonic") - startTime;
+            running = false;
+        }
+    }
+
+    public func Elapsed()
+    {
+        if (running)
+        {
+            return elapsedTime + (extern("Monotonic") - startTime);
+        }
+
+        return elapsedTime;
+    }
+
+    public func Reset()
+    {
+        elapsedTime = 0;
+        running = false;
+    }
+}

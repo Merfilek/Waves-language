@@ -1,0 +1,42 @@
+// Memory diagnostics -- read-only visibility into the GC, plus a way to force
+// a collection. LiveObjects/Collections/TimeSpentMs/Freed are honest numbers
+// read directly from the engine's own GC counters (WaveCore's wc_runtime.c or
+// WaveVM's gc_state.hpp, whichever is actually running this program) -- not
+// estimates. There's no BytesInUse here: WaveVM has no byte-budget tracking
+// at all, and a number that's only real on one engine isn't worth exposing.
+public Class Memory
+{
+    // Objects, arrays, and closures currently reachable on the GC heap
+    // (this thread's own heap -- see wc_gc_stat_live_objects's own comment).
+    public static func LiveObjects()
+    {
+        return extern("GCLiveObjects");
+    }
+
+    // Total number of GC collections run so far, this process.
+    public static func Collections()
+    {
+        return extern("GCCollections");
+    }
+
+    // Cumulative time spent inside the collector so far, in milliseconds,
+    // this process.
+    public static func TimeSpentMs()
+    {
+        return extern("GCTimeSpentMs");
+    }
+
+    // Total number of objects/arrays/closures freed by the collector so far,
+    // this process.
+    public static func Freed()
+    {
+        return extern("GCFreed");
+    }
+
+    // Forces a collection right now, instead of waiting for the next
+    // allocation to cross the engine's own threshold.
+    public static func Collect()
+    {
+        extern("GCCollect");
+    }
+}
