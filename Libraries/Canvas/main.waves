@@ -1,0 +1,41 @@
+// Canvas: 2D drawing, keyboard and mouse in a web page. For wasm32 builds (Settings.wproj:
+// target = wasm32, or wavecore -Target wasm32); open the program's .html. Anywhere else (node,
+// a native build) every call is an error that says so.
+//
+// Drawing calls draw right away. Run(frame) calls frame(dt) once per screen refresh, after
+// main() returns, until Stop() -- dt = seconds since the previous frame. Colors are 0-255.
+// Keys are KeyboardEvent names: "ArrowLeft", "Enter", "Space", "a" (letters any case), "1"...
+// Mouse buttons: 0 left, 1 middle, 2 right.
+
+callback CanvasFrame(double dt);
+callback CanvasAction();
+
+public static Class Canvas
+{
+    public static func Open(int width, int height, string title) { extern("CanvasOpen", width, height, title); }
+    public static int Width()  { return extern("CanvasWidth"); }
+    public static int Height() { return extern("CanvasHeight"); }
+
+    public static func Clear(int r, int g, int b) { extern("CanvasClear", r, g, b); }
+    public static func SetColor(int r, int g, int b, #int a = 255) { extern("CanvasSetColor", r, g, b, a); }
+    public static func FillRect(double x, double y, double w, double h) { extern("CanvasFillRect", x, y, w, h); }
+    public static func StrokeRect(double x, double y, double w, double h, double lineWidth) { extern("CanvasStrokeRect", x, y, w, h, lineWidth); }
+    public static func FillCircle(double x, double y, double radius) { extern("CanvasFillCircle", x, y, radius); }
+    public static func Line(double x1, double y1, double x2, double y2, double lineWidth) { extern("CanvasLine", x1, y1, x2, y2, lineWidth); }
+    public static func Text(string text, double x, double y, double size) { extern("CanvasText", text, x, y, size); }
+
+    public static bool KeyDown(string key)    { return extern("CanvasKeyDown", key); }
+    public static bool KeyPressed(string key) { return extern("CanvasKeyPressed", key); } // went down since the last frame
+    public static double MouseX() { return extern("CanvasMouseX"); }
+    public static double MouseY() { return extern("CanvasMouseY"); }
+    public static bool MouseDown(int button)    { return extern("CanvasMouseDown", button); }
+    public static bool MousePressed(int button) { return extern("CanvasMousePressed", button); } // since the last frame
+
+    // The frame loop. Run again replaces the function; Stop() ends the loop (the program ends
+    // when nothing else is pending either).
+    public static func Run(CanvasFrame frame) { extern("CanvasRun", frame); }
+    public static func Stop() { extern("CanvasStop"); }
+    // Calls action once, after `seconds` (the page keeps running meanwhile -- the browser's
+    // replacement for waiting).
+    public static func After(double seconds, CanvasAction action) { extern("CanvasAfter", seconds, action); }
+}
